@@ -16,18 +16,21 @@ anomalies across 82 channels.
 | Model | Precision | Recall | SMAP recall | MSL recall | Point recall | Contextual recall |
 |---|---|---|---|---|---|---|
 | z-score > 3σ on the raw value (baseline) | 0.049 | 0.552 | 0.522 | 0.611 | 0.774 | 0.233 |
-| LSTM + dynamic threshold + pruning (first draft run) | 0.900 | 0.257 | 0.290 | 0.194 | 0.403 | 0.047 |
-| same errors, pruning off (ablation) | 0.667 | 0.571 | | | | |
+| **LSTM + windowed dynamic threshold + pruning (paper settings, span 105)** | **0.711** | **0.657** | 0.768 | 0.444 | 0.758 | **0.512** |
+| same predictions, span 30 (the guide's value, declared in advance) | 0.527 | 0.733 | 0.841 | 0.528 | 0.839 | 0.581 |
+| one threshold per channel, span 30 (first draft) | 0.900 | 0.257 | 0.290 | 0.194 | 0.403 | 0.047 |
 | Paper | 0.875 | 0.800 | 0.855 | 0.694 | | |
 
-The draft keeps precision but loses recall. The paper thresholds and prunes inside windows of errors. This
-version uses one threshold per channel, so a single large peak prunes away the smaller real anomalies.
-Windowed thresholds are the next step (see [docs/spec.md](docs/spec.md)). The pruning-off row was picked
-after looking at labels, so it is an ablation, not a reportable result.
+Against the baseline, precision goes from 0.05 to 0.71 and recall from 0.55 to 0.66. Contextual-anomaly
+recall more than doubles (0.23 → 0.51). Thresholds come from the errors alone, and every parameter is the
+paper's value, fixed before scoring.
+
+MSL is the hard spacecraft, as in the paper. The remaining gap to the paper is mostly MSL recall
+(0.44 vs 0.69).
 
 Every run appends its rows to `runs/results.csv`.
 
-<!-- figure: python src/plot.py runs/<run> <chan> -> runs/<run>/<chan>.png -->
+![MSL channel T-12: a contextual anomaly (extra step in a sawtooth) caught with no false alarm](docs/img/T-12_contextual.png)
 
 ## Quickstart
 
@@ -36,7 +39,8 @@ pip install -r requirements.txt
 ./download.sh                     # 82 channels + labeled_anomalies.csv (~175 MB)
 python src/telemetry.py           # self-check
 python src/baseline.py            # z-score baseline
-python src/train.py               # one LSTM per channel, ~20 min on a GPU
+python src/train.py               # one LSTM per channel, ~20 min on a GPU (windowed, span 105)
+python src/train.py --rescore runs/<run> --span 30   # re-score saved predictions, no retraining
 python src/plot.py runs/<run> P-1 # telemetry / prediction / error / threshold figure
 ```
 
@@ -57,5 +61,5 @@ data/  runs/      gitignored
   without semantics.
 - **Small anomaly counts.** There are 105 anomalies in total and 36 on MSL, so recall moves in steps of
   about 1–3 points.
-- **Simplified threshold.** One threshold per channel, rather than the paper's windowed thresholds and
-  error buffer (see the spec).
+- **Not a full replication.** The LSTM settings follow the paper, but there is one training run per
+  channel with no seeds averaged, and the paper's low-error ("inverse") thresholds are not implemented.

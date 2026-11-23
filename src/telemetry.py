@@ -77,6 +77,28 @@ def prune(seqs, e, flags, offset=0, p=0.13):
     return [s for s, pk in zip(seqs, peaks) if pk >= cutoff]
 
 
+def detect(e, y, window=30 * 70, step=70, buffer=100, p=0.13, offset=L):
+    """Paper-style detection: threshold, buffer and prune inside sliding windows of errors, then union.
+
+    Defaults are telemanom's (window_size 30 batches x batch_size 70, error_buffer 100, p 0.13),
+    fixed before looking at any label. y = true telemetry values aligned with e.
+    """
+    flagged = np.zeros(len(e), bool)
+    starts = list(range(0, max(len(e) - window, 0), step)) + [max(len(e) - window, 0)]
+    for s in starts:
+        w, yw = e[s:s + window], y[s:s + window]
+        inter = np.percentile(yw, 95) - np.percentile(yw, 5)
+        # skip windows whose errors are too small to matter relative to the signal (telemanom)
+        if not (w.std() > 0.05 * yw.std() or w.max() > 0.05 * inter) or w.max() <= 0.05:
+            continue
+        fl = w > dynamic_threshold(w)
+        for i in np.flatnonzero(fl).tolist():  # error buffer around each flagged step
+            fl[max(0, i - buffer):i + buffer + 1] = True
+        for a, b in prune(to_sequences(fl), w, fl, p=p):
+            flagged[s + a:s + b + 1] = True
+    return to_sequences(flagged, offset)
+
+
 def score(pred_seqs, true_seqs):
     """Event-level scoring: a true anomaly is found if any predicted sequence overlaps it.
 
@@ -121,6 +143,13 @@ if __name__ == "__main__":
     assert prune(seqs, e, flags, offset=L) == seqs  # both peaks far above noise
     found, fp = score(seqs, [[640, 660], [2000, 2100]])
     assert found == [True, False] and fp == 1
+    # windowed detection: a small spike late in a long series must survive next to a big early one
+    rng = np.random.default_rng(1)
+    e = np.abs(rng.normal(0.1, 0.01, 6000))
+    e[500:520] = 2.0
+    e[5000:5010] = 0.6
+    found, fp = score(detect(e, np.sin(np.arange(6000) / 50)), [[750, 770], [5250, 5260]])
+    assert found == [True, True] and fp == 0, (found, fp)
     X, y = windows(np.arange(300 * 2, dtype=float).reshape(300, 2))
     assert X.shape == (50, L, 2) and y[0] == 500 and X[0, -1, 0] == 498
     print("telemetry self-check ok")

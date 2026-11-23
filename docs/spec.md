@@ -1,6 +1,6 @@
 # Spec: Spacecraft Anomaly Detection
 
-Status: draft, 2026-11-23. Code runs end to end; numbers below are from the first runs.
+Status: draft, 2026-11-23. Full 82-channel run done. Windowed detection beats the baseline on both precision and recall.
 
 ## Goal
 
@@ -42,25 +42,22 @@ There is no extra scaling. JPL already scaled the data. Any future scaler must b
 |---|---|---|
 | Windows | `telemetry.windows` | Last 250 steps of all columns, used to predict the next column-0 value |
 | Model | `train.LSTM` | 2 layers × 80 units, dropout 0.3, Adam 1e-3, MSE, batch 64, ≤35 epochs, patience 10, min delta 3e-4 |
-| Errors | `telemetry.smooth_errors` | `abs(y - y_hat)` smoothed with an EWMA, span 30 |
+| Errors | `telemetry.smooth_errors` | `abs(y - y_hat)` smoothed with an EWMA. Span 105 = 5% of 70 × 30, the paper's value (default). Span 30 is the guide's value |
 | Threshold | `telemetry.dynamic_threshold` | eps = mean + z·std for z in 2.5…10. Pick the z that maximises the removed share of mean and std, divided by (flagged points + sequences²) |
 | Pruning | `telemetry.prune` | Sort sequence peaks, append the largest normal error, and drop the sequences after the last relative drop above p = 0.13 |
+| Detection | `telemetry.detect` | Default mode. Windows of 30 × 70 = 2,100 error steps, sliding by 70. Each window: skip it if its errors are small relative to the signal (std ≤ 5% of the signal std and max ≤ 5% of the 5–95 percentile range, or max ≤ 0.05). Otherwise threshold it, pad flagged steps by ±100, and prune inside the window. Flags are the union over windows. `--mode channel` keeps the old one-threshold-per-channel version |
 | Score | `telemetry.score`, `summarize` | Counts TP, FP and FN for ALL, SMAP, MSL, point and contextual |
 | Baseline | `baseline.py` | Flags a step when its value is more than 3 std from the train mean, scored the same way |
-| Figure | `plot.py` | Telemetry, prediction, smoothed error, threshold line, and true and flagged spans |
+| Figure | `plot.py` | Telemetry, prediction, smoothed error, and labelled (orange) and flagged (red) spans. Thresholds are per window, so there is no single threshold line |
+| Re-score | `train.py --rescore runs/<run>` | Reuses saved `y` and `y_hat` to try detection settings without retraining |
 
 Every run appends its rows to `runs/results.csv`, which feeds the README table.
 
 ### Known differences from the paper
 
-The paper (and the telemanom code) does a few things this version skips. The simplifications are on
-purpose; each can be added if results trail the paper.
-
-- **Threshold window.** The paper picks a threshold per window of errors (windows of about 70 × 30 steps).
-  Here there is one threshold per channel.
-- **Error buffer.** The paper pads flagged sequences with an error buffer. Here there is none.
-- **Smoothing span.** The paper smooths with span = 5% of 70 × 30 steps, which is about 105. Here it is
-  30, as the guide uses. Both values are worth reporting.
+- **Windowed thresholds, buffer and pruning** follow telemanom's defaults.
+- **Inverse thresholds are not implemented.** Telemanom also thresholds unusually *low* errors.
+- **One LSTM fit per channel** (seed 0), not averaged over seeds.
 
 ## Metrics
 
@@ -71,28 +68,31 @@ purpose; each can be added if results trail the paper.
 
 ## Results so far
 
-| Model | Precision | Recall | Recall SMAP | Recall MSL | Point recall | Contextual recall |
-|---|---|---|---|---|---|---|
-| z-score, 3σ (baseline) | 0.049 | 0.552 | 0.522 | 0.611 | 0.774 | 0.233 |
-| LSTM + dynamic threshold + pruning (run 20261123-144828) | 0.900 | 0.257 | 0.290 | 0.194 | 0.403 | 0.047 |
-| Paper (Hundman et al. 2018) | 0.875 | 0.800 | 0.855 | 0.694 | – | – |
+Main config, declared before scoring: windowed detection, span 105, p 0.13, buffer 100, all paper values.
+LSTM predictions come from run `20261123-144828`.
 
-### Diagnostic: re-scoring the saved errors, no retraining
+| Model | Precision | Recall | Recall SMAP | Recall MSL | Point recall | Contextual recall | TP / FP |
+|---|---|---|---|---|---|---|---|
+| z-score, 3σ (baseline) | 0.049 | 0.552 | 0.522 | 0.611 | 0.774 | 0.233 | 58 / 1132 |
+| **LSTM, windowed, span 105 (main)** | **0.711** | **0.657** | 0.768 | 0.444 | 0.758 | 0.512 | 69 / 28 |
+| LSTM, windowed, span 30 (guide value, declared in advance) | 0.527 | 0.733 | 0.841 | 0.528 | 0.839 | 0.581 | 77 / 69 |
+| LSTM, one threshold per channel, span 30 (first draft) | 0.900 | 0.257 | 0.290 | 0.194 | 0.403 | 0.047 | 27 / 3 |
+| Paper (Hundman et al. 2018) | 0.875 | 0.800 | 0.855 | 0.694 | – | – | – |
 
-These rows were picked after looking at labels, so they are diagnostics, not results.
+### How we got here
 
-| Pruning | Span | Precision | Recall | TP | FP |
-|---|---|---|---|---|---|
-| on | 30 | 0.900 | 0.257 | 27 | 3 |
-| off | 30 | 0.667 | 0.571 | 60 | 30 |
-| on | 105 | 0.765 | 0.124 | 13 | 4 |
-| off | 105 | 0.605 | 0.467 | 49 | 32 |
+The first draft used one threshold per channel. Re-scoring its saved errors with pruning off went from
+recall 0.26 to 0.57 (those diagnostic rows were picked after looking at labels, so they aren't results).
+That showed pruning over a whole channel was suppressing the smaller real anomalies. The fix was the
+paper's own windowed scheme, and its parameters were fixed before re-scoring.
 
-**Finding.** Pruning is what costs the recall. With one threshold and one prune per channel, the largest
-peak sets the scale, and smaller real anomalies fall under the 13% drop rule.
+### Remaining gap to the paper
 
-**Next step.** Thresholds and pruning per window of errors, as in the paper (windows of 70 batches × 30
-steps). After that, add the error buffer. Re-run the full 82 channels with the parameters fixed in advance.
+The gap is mostly MSL recall (0.44 vs 0.69) and precision (0.71 vs 0.88). Candidates:
+
+- inverse thresholds
+- averaging several LSTM seeds per channel
+- checking how many MSL misses sit in channels where the LSTM fit poorly, i.e. where validation MSE is high
 
 ## Done criteria
 
@@ -100,9 +100,11 @@ steps). After that, add the error buffer. Re-run the full 82 channels with the p
 - [x] Self-check for threshold, sequences, pruning, scoring and windows (`python src/telemetry.py`).
 - [x] Baseline numbers in `runs/results.csv`.
 - [x] Full 82-channel LSTM run end to end. Precision 0.90 vs 0.05 for the baseline, but recall 0.26 vs 0.55.
-- [ ] Windowed threshold and pruning, so recall at least matches the baseline while precision stays well above it.
-- [ ] One figure each for a point anomaly and a contextual anomaly, saved into the README.
-- [ ] Ablation: no pruning, and span 30 vs 105.
+- [x] Windowed threshold and pruning: precision 0.71 and recall 0.66, both above the baseline (0.05 / 0.55).
+- [x] Contextual-anomaly figure (MSL T-12) in the README.
+- [ ] Point-anomaly figure.
+- [x] Span 30 vs 105. Per-channel vs windowed.
+- [ ] Inverse thresholds. Seed averaging.
 
 ## Risks
 

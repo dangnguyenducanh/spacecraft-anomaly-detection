@@ -1,4 +1,4 @@
-"""Telemetry, prediction, smoothed error and flagged sequences for one channel of a run.
+"""Telemetry, LSTM prediction, smoothed error, labeled (orange) and flagged (red) spans for one channel.
 
 python src/plot.py runs/<run> P-1
 """
@@ -10,7 +10,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from telemetry import L, dynamic_threshold, load_labels
+from telemetry import L, load_labels
 
 run, chan = Path(sys.argv[1]), sys.argv[2]
 d = np.load(run / f"{chan}.npz")
@@ -21,7 +21,7 @@ fig, (a1, a2) = plt.subplots(2, 1, figsize=(12, 6), sharex=True)
 a1.plot(t, d["y"], lw=0.8, label="telemetry")
 a1.plot(t, d["y_hat"], lw=0.8, label="LSTM prediction")
 a2.plot(t, d["e"], lw=0.8, color="k", label="smoothed error")
-a2.axhline(dynamic_threshold(d["e"]), color="r", ls="--", label="dynamic threshold")
+# thresholds are per window in the default (windowed) mode, so flagged spans are shaded instead of one line
 for ax in (a1, a2):
     for s, e in true:
         ax.axvspan(s, e, color="orange", alpha=0.3)

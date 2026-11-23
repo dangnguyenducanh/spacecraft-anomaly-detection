@@ -2,6 +2,7 @@
 
 python src/train.py                 # all 82 channels
 python src/train.py --chan P-1 M-6  # a few channels (smoke test)
+python src/train.py --rescore runs/<run> --span 30  # re-score saved predictions, no retraining
 """
 import argparse
 import time
@@ -12,7 +13,7 @@ import pandas as pd
 import torch
 from torch import nn
 
-from telemetry import (L, dynamic_threshold, load_channel, load_labels, prune, score,
+from telemetry import (L, detect, dynamic_threshold, load_channel, load_labels, prune, score,
                        smooth_errors, summarize, to_sequences, windows)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,7 +64,9 @@ def fit(train, epochs=35, patience=10, bs=64, val_frac=0.2, seed=0):
     return model
 
 
-def main(chans=None, span=30, p=0.13):
+def main(chans=None, span=105, p=0.13, mode="windowed", rescore=None):
+    """mode: windowed = paper (threshold/buffer/prune per window); channel = one threshold per channel.
+    rescore: path of an earlier run -> reuse its saved y / y_hat instead of retraining."""
     run = time.strftime("%Y%m%d-%H%M%S")
     out_dir = RUNS / run
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -72,19 +75,27 @@ def main(chans=None, span=30, p=0.13):
         labels = labels[labels.chan_id.isin(chans)]
     events, fps = [], []
     for _, row in labels.iterrows():
-        train, test = load_channel(row.chan_id)
-        model = fit(train)
-        X, y = windows(test)
-        y_hat = predict(model, X)
+        if rescore:
+            d = np.load(Path(rescore) / f"{row.chan_id}.npz")
+            y, y_hat = d["y"], d["y_hat"]
+        else:
+            train, test = load_channel(row.chan_id)
+            X, y = windows(test)
+            y_hat = predict(fit(train), X)
         e = smooth_errors(y, y_hat, span)
-        flags = e > dynamic_threshold(e)  # chosen from errors only, never from labels
-        pred = prune(to_sequences(flags, offset=L), e, flags, offset=L, p=p)
+        # thresholds come from the errors only, never from labels
+        if mode == "windowed":
+            pred = detect(e, y, p=p)
+        else:
+            flags = e > dynamic_threshold(e)
+            pred = prune(to_sequences(flags, offset=L), e, flags, offset=L, p=p)
         found, fp = score(pred, row.anomaly_sequences)
         events += [dict(spacecraft=row.spacecraft, **{"class": c}, found=f) for c, f in zip(row["class"], found)]
         fps.append(dict(spacecraft=row.spacecraft, fp=fp))
         np.savez(out_dir / f"{row.chan_id}.npz", y=y, y_hat=y_hat, e=e, pred=np.array(pred).reshape(-1, 2))
         print(f"{row.chan_id}: found {sum(found)}/{len(found)}, false alarms {fp}", flush=True)
-    res = summarize(events, fps).assign(model=f"lstm_span{span}_p{p}", run=run, n_channels=len(labels))
+    res = summarize(events, fps).assign(model=f"lstm_{mode}_span{span}_p{p}", run=run, n_channels=len(labels),
+                                        predictions_from=Path(rescore).name if rescore else run)
     out = RUNS / "results.csv"
     (pd.concat([pd.read_csv(out), res]) if out.exists() else res).to_csv(out, index=False)  # columns may differ per model
     print(res.to_string(index=False))
@@ -93,7 +104,9 @@ def main(chans=None, span=30, p=0.13):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--chan", nargs="*")
-    ap.add_argument("--span", type=int, default=30)
+    ap.add_argument("--span", type=int, default=105, help="EWMA span; paper: 5%% of 70x30 = 105")
     ap.add_argument("--p", type=float, default=0.13)
+    ap.add_argument("--mode", choices=["windowed", "channel"], default="windowed")
+    ap.add_argument("--rescore", help="runs/<run> with saved predictions; skips training")
     a = ap.parse_args()
-    main(a.chan, a.span, a.p)
+    main(a.chan, a.span, a.p, a.mode, a.rescore)
