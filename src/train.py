@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import torch
 from torch import nn
 
@@ -85,7 +86,7 @@ def main(chans=None, span=30, p=0.13):
         print(f"{row.chan_id}: found {sum(found)}/{len(found)}, false alarms {fp}", flush=True)
     res = summarize(events, fps).assign(model=f"lstm_span{span}_p{p}", run=run, n_channels=len(labels))
     out = RUNS / "results.csv"
-    res.to_csv(out, mode="a", header=not out.exists(), index=False)
+    (pd.concat([pd.read_csv(out), res]) if out.exists() else res).to_csv(out, index=False)  # columns may differ per model
     print(res.to_string(index=False))
 
 

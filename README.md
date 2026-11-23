@@ -16,8 +16,14 @@ anomalies across 82 channels.
 | Model | Precision | Recall | SMAP recall | MSL recall | Point recall | Contextual recall |
 |---|---|---|---|---|---|---|
 | z-score > 3σ on the raw value (baseline) | 0.049 | 0.552 | 0.522 | 0.611 | 0.774 | 0.233 |
-| LSTM + dynamic threshold + pruning | _TBD_ | _TBD_ | | | | |
+| LSTM + dynamic threshold + pruning (first draft run) | 0.900 | 0.257 | 0.290 | 0.194 | 0.403 | 0.047 |
+| same errors, pruning off (ablation) | 0.667 | 0.571 | | | | |
 | Paper | 0.875 | 0.800 | 0.855 | 0.694 | | |
+
+The draft keeps precision but loses recall. The paper thresholds and prunes inside windows of errors. This
+version uses one threshold per channel, so a single large peak prunes away the smaller real anomalies.
+Windowed thresholds are the next step (see [docs/spec.md](docs/spec.md)). The pruning-off row was picked
+after looking at labels, so it is an ablation, not a reportable result.
 
 Every run appends its rows to `runs/results.csv`.
 

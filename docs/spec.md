@@ -74,15 +74,33 @@ purpose; each can be added if results trail the paper.
 | Model | Precision | Recall | Recall SMAP | Recall MSL | Point recall | Contextual recall |
 |---|---|---|---|---|---|---|
 | z-score, 3σ (baseline) | 0.049 | 0.552 | 0.522 | 0.611 | 0.774 | 0.233 |
-| LSTM + dynamic threshold + pruning | see `runs/results.csv` (full run) | | | | | |
+| LSTM + dynamic threshold + pruning (run 20261123-144828) | 0.900 | 0.257 | 0.290 | 0.194 | 0.403 | 0.047 |
 | Paper (Hundman et al. 2018) | 0.875 | 0.800 | 0.855 | 0.694 | – | – |
+
+### Diagnostic: re-scoring the saved errors, no retraining
+
+These rows were picked after looking at labels, so they are diagnostics, not results.
+
+| Pruning | Span | Precision | Recall | TP | FP |
+|---|---|---|---|---|---|
+| on | 30 | 0.900 | 0.257 | 27 | 3 |
+| off | 30 | 0.667 | 0.571 | 60 | 30 |
+| on | 105 | 0.765 | 0.124 | 13 | 4 |
+| off | 105 | 0.605 | 0.467 | 49 | 32 |
+
+**Finding.** Pruning is what costs the recall. With one threshold and one prune per channel, the largest
+peak sets the scale, and smaller real anomalies fall under the 13% drop rule.
+
+**Next step.** Thresholds and pruning per window of errors, as in the paper (windows of 70 batches × 30
+steps). After that, add the error buffer. Re-run the full 82 channels with the parameters fixed in advance.
 
 ## Done criteria
 
 - [x] Data downloaded and validated: 82 channels and 105 anomalies, with test lengths matching `num_values`.
 - [x] Self-check for threshold, sequences, pruning, scoring and windows (`python src/telemetry.py`).
 - [x] Baseline numbers in `runs/results.csv`.
-- [ ] Full 82-channel LSTM run that beats the baseline on precision without losing recall.
+- [x] Full 82-channel LSTM run end to end. Precision 0.90 vs 0.05 for the baseline, but recall 0.26 vs 0.55.
+- [ ] Windowed threshold and pruning, so recall at least matches the baseline while precision stays well above it.
 - [ ] One figure each for a point anomaly and a contextual anomaly, saved into the README.
 - [ ] Ablation: no pruning, and span 30 vs 105.
 

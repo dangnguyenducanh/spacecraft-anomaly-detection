@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from telemetry import load_channel, load_labels, score, summarize, to_sequences
 
@@ -22,7 +23,7 @@ def main(z=3.0):
     res = summarize(events, fps).assign(model=f"zscore_{z}", run=time.strftime("%Y%m%d-%H%M%S"))
     RUNS.mkdir(exist_ok=True)
     out = RUNS / "results.csv"
-    res.to_csv(out, mode="a", header=not out.exists(), index=False)
+    (pd.concat([pd.read_csv(out), res]) if out.exists() else res).to_csv(out, index=False)  # columns may differ per model
     print(res.to_string(index=False))
 
 
