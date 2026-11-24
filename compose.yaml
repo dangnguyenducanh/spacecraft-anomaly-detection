@@ -1,0 +1,23 @@
+# docker compose up -d --build     start training in the background
+# docker compose logs -f           watch progress
+# runs as uid:gid 1000 unless set:  HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up -d --build
+services:
+  train:
+    build: .
+    image: spacecraft-anomaly-detection:train
+    container_name: spacecraft-anomaly-detection-train
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    volumes:
+      - .:/app
+    working_dir: /app
+    command: ["python", "src/train.py"]
+    restart: on-failure:5   # crash -> restart; training resumes where it can
+    shm_size: 8gb           # DataLoader workers
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+

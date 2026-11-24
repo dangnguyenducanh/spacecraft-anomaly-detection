@@ -44,6 +44,18 @@ python src/train.py --rescore runs/<run> --span 30   # re-score saved prediction
 python src/plot.py runs/<run> P-1 # telemetry / prediction / error / threshold figure
 ```
 
+### Train in Docker
+
+Needs the NVIDIA container toolkit. Code, `data/` and `runs/` are bind-mounted, so results land in the repo.
+The container restarts on failure.
+
+```bash
+./download.sh
+HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose up -d --build   # train in the background
+docker compose logs -f                                             # watch progress
+```
+
+
 ## Layout
 
 ```
